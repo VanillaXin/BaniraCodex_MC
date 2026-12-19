@@ -4,7 +4,6 @@ import xin.vanilla.banira.api.BaniraIdentifier;
 import xin.vanilla.banira.common.api.INetworkPacket;
 import xin.vanilla.banira.platform.BaniraPlatforms;
 
-import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
@@ -35,7 +34,7 @@ public class NetworkHandler {
                 .registrar(channelName, identifier, protocolVersion, optionalClient));
     }
 
-    private NetworkHandler(NetworkPacketRegistrar registrar) {
+    NetworkHandler(NetworkPacketRegistrar registrar) {
         this.registrar = registrar;
     }
 
@@ -75,18 +74,11 @@ public class NetworkHandler {
             BiConsumer<MSG, BaniraPacketBuffer> encoder,
             Function<BaniraPacketBuffer, MSG> decoder,
             BiConsumer<MSG, BaniraNetworkContext> handler) {
-        BiConsumer<MSG, BaniraNetworkContext> wrappedHandler = (packet, ctx) -> {
-            // 处理分包逻辑
-            List<MSG> completePackets = SplitPacket.handle(packet);
-            if (completePackets != null && !completePackets.isEmpty()) {
-                // 所有分包已接收完成，合并并调用处理器
-                MSG mergedPacket = SplitPacket.merge(completePackets);
-                if (mergedPacket != null) {
-                    handler.accept(mergedPacket, ctx);
-                }
-            }
-            ctx.markHandled();
-        };
-        register(packetClass, encoder, decoder, wrappedHandler);
+        SplitReceiver<MSG> receiver = new SplitReceiver<>(packetClass, true);
+        register(packetClass, encoder, decoder, (packet, context) -> {
+            MSG complete = receiver.accept(context, packet);
+            if (complete == null) context.markHandled();
+            else handler.accept(complete, context);
+        });
     }
 }

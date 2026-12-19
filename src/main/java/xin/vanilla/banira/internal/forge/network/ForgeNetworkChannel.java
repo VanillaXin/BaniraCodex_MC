@@ -11,9 +11,7 @@ import xin.vanilla.banira.api.BaniraIdentifier;
 import xin.vanilla.banira.common.api.INetworkPacket;
 import xin.vanilla.banira.common.network.BaniraNetworkContext;
 import xin.vanilla.banira.common.network.BaniraPacketBuffer;
-import xin.vanilla.banira.common.network.SplitPacket;
 
-import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -77,18 +75,6 @@ public final class ForgeNetworkChannel {
                 (msg, context) -> handler.accept(msg, wrap(context)));
     }
 
-    public <MSG extends SplitPacket & INetworkPacket> void registerSplit(
-            int packetId,
-            Class<MSG> packetClass,
-            BiConsumer<MSG, BaniraPacketBuffer> encoder,
-            Function<BaniraPacketBuffer, MSG> decoder,
-            BiConsumer<MSG, BaniraNetworkContext> handler) {
-        registerSplitForge(packetId, packetClass,
-                (msg, buffer) -> encoder.accept(msg, wrap(buffer)),
-                buffer -> decoder.apply(wrap(buffer)),
-                (msg, context) -> handler.accept(msg, wrap(context)));
-    }
-
     private <MSG extends INetworkPacket> void registerForge(
             int packetId,
             Class<MSG> packetClass,
@@ -102,25 +88,6 @@ public final class ForgeNetworkChannel {
                 decoder,
                 handler
         );
-    }
-
-    private <MSG extends SplitPacket & INetworkPacket> void registerSplitForge(
-            int packetId,
-            Class<MSG> packetClass,
-            BiConsumer<MSG, PacketBuffer> encoder,
-            Function<PacketBuffer, MSG> decoder,
-            BiConsumer<MSG, Supplier<NetworkEvent.Context>> handler) {
-        BiConsumer<MSG, Supplier<NetworkEvent.Context>> wrappedHandler = (packet, context) -> {
-            List<MSG> completePackets = SplitPacket.handle(packet);
-            if (!completePackets.isEmpty()) {
-                MSG mergedPacket = SplitPacket.merge(completePackets);
-                if (mergedPacket != null) {
-                    context.get().enqueueWork(() -> handler.accept(mergedPacket, context));
-                }
-            }
-            context.get().setPacketHandled(true);
-        };
-        registerForge(packetId, packetClass, encoder, decoder, wrappedHandler);
     }
 
     private static BaniraPacketBuffer wrap(PacketBuffer buffer) {

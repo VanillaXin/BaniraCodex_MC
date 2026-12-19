@@ -3,6 +3,7 @@ package xin.vanilla.banira.internal.client;
 import net.minecraft.client.Minecraft;
 import xin.vanilla.banira.client.event.BaniraClientEventHub;
 import xin.vanilla.banira.common.network.ModLoadedPresence;
+import xin.vanilla.banira.common.network.SplitReceiver;
 import xin.vanilla.banira.common.network.packet.ModLoadedToBoth;
 import xin.vanilla.banira.common.util.AdvancementUtils;
 import xin.vanilla.banira.common.util.PacketUtils;
@@ -20,6 +21,7 @@ public final class BaniraClientNetworkDefaults {
         BaniraClientPacketDispatch.registerConfigSnapshotHandler(ConfigSnapshotClientHandler::apply);
         BaniraClientPacketDispatch.registerPlayerPreferencesHandler(ClientPlayerPreferences::apply);
         BaniraClientEventHub.Client.onClientTick(event -> {
+            SplitReceiver.expire();
             if (event == xin.vanilla.banira.api.client.event.BaniraClientTickEvent.END)
                 ClientPlayerPreferences.tick();
         });
@@ -41,6 +43,7 @@ public final class BaniraClientNetworkDefaults {
             }
         });
         BaniraClientEventHub.Player.onClientLoggedOut(player -> {
+            SplitReceiver.clearClient();
             ClientPlayerPreferences.disconnect();
             if (player == null) {
                 return;

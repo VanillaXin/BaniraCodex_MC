@@ -21,6 +21,7 @@ import xin.vanilla.banira.client.gui.quickaction.ExternalInventoryButtonManager;
 import xin.vanilla.banira.client.gui.quickaction.QuickActionContext;
 import xin.vanilla.banira.client.gui.quickaction.QuickActionRegistry;
 import xin.vanilla.banira.client.util.LogoModifier;
+import xin.vanilla.banira.common.network.SplitReceiver;
 import xin.vanilla.banira.common.data.Component;
 import xin.vanilla.banira.internal.client.ui.AuiUiBackend;
 import xin.vanilla.banira.internal.client.ui.UiBackendController;
@@ -156,10 +157,12 @@ public final class BaniraCodexClientBootstrap {
             UI_BACKEND.requestSwitch(ClientConfigView.get().useAui());
         });
         BaniraClientEventHub.Player.onClientLoggedOut(player -> {
+            SplitReceiver.clearClient();
             disconnectUi();
             hadConnection = false;
         });
         BaniraClientEventHub.Client.onClientTick(event -> {
+            SplitReceiver.expire();
             if (event != BaniraClientTickEvent.END) return;
             boolean connected = BaniraClientRuntime.hasConnection();
             if (hadConnection && !connected) disconnectUi();

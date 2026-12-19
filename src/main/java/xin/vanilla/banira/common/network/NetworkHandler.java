@@ -4,7 +4,6 @@ import xin.vanilla.banira.api.BaniraIdentifier;
 import xin.vanilla.banira.common.api.INetworkPacket;
 import xin.vanilla.banira.platform.BaniraPlatforms;
 
-import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
@@ -49,15 +48,11 @@ public class NetworkHandler {
             BiConsumer<MSG, BaniraPacketBuffer> encoder,
             Function<BaniraPacketBuffer, MSG> decoder,
             BiConsumer<MSG, BaniraNetworkContext> handler) {
+        SplitReceiver<MSG> receiver = new SplitReceiver<>(packetClass, true);
         register(packetClass, encoder, decoder, (packet, context) -> {
-            List<MSG> completePackets = SplitPacket.handle(packet);
-            if (!completePackets.isEmpty()) {
-                MSG mergedPacket = SplitPacket.merge(completePackets);
-                if (mergedPacket != null) {
-                    handler.accept(mergedPacket, context);
-                }
-            }
-            context.markHandled();
+            MSG complete = receiver.accept(context, packet);
+            if (complete == null) context.markHandled();
+            else handler.accept(complete, context);
         });
     }
 }

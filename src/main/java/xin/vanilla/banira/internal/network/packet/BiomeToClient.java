@@ -28,7 +28,7 @@ public class BiomeToClient extends SplitPacket
 
     public BiomeToClient(BaniraPacketBuffer buf) {
         super(buf);
-        int size = buf.readVarInt();
+        int size = checkedCount(buf.readVarInt(), getChunkSize());
         this.biomeIds = new ArrayList<>(size);
         for (int i = 0; i < size; i++) {
             biomeIds.add(buf.readUtf(256));
@@ -60,7 +60,7 @@ public class BiomeToClient extends SplitPacket
     @Override
     public List<BiomeToClient> splitPacket() {
         List<BiomeToClient> result = new ArrayList<>();
-        for (int i = 0, index = 0; i < biomeIds.size() / getChunkSize() + 1; i++) {
+        for (int i = 0, index = 0; i == 0 || index < biomeIds.size(); i++) {
             List<String> chunk = new ArrayList<>();
             for (int j = 0; j < getChunkSize(); j++) {
                 if (index >= biomeIds.size()) break;

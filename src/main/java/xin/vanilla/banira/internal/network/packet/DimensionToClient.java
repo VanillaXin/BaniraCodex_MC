@@ -27,7 +27,7 @@ public class DimensionToClient extends SplitPacket
 
     public DimensionToClient(BaniraPacketBuffer buf) {
         super(buf);
-        int size = buf.readVarInt();
+        int size = checkedCount(buf.readVarInt(), getChunkSize());
         this.dimensionIds = new ArrayList<>(size);
         for (int i = 0; i < size; i++) {
             dimensionIds.add(buf.readUtf(256));
@@ -59,7 +59,7 @@ public class DimensionToClient extends SplitPacket
     @Override
     public List<DimensionToClient> splitPacket() {
         List<DimensionToClient> result = new ArrayList<>();
-        for (int i = 0, index = 0; i < dimensionIds.size() / getChunkSize() + 1; i++) {
+        for (int i = 0, index = 0; i == 0 || index < dimensionIds.size(); i++) {
             List<String> chunk = new ArrayList<>();
             for (int j = 0; j < getChunkSize(); j++) {
                 if (index >= dimensionIds.size()) break;

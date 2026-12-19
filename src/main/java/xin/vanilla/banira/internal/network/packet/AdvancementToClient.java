@@ -27,7 +27,7 @@ public class AdvancementToClient extends SplitPacket
 
     public AdvancementToClient(BaniraPacketBuffer buf) {
         super(buf);
-        int size = buf.readVarInt();
+        int size = checkedCount(buf.readVarInt(), getChunkSize());
         ArraySet<AdvancementData> advancements = new ArraySet<>();
         for (int i = 0; i < size; i++) {
             advancements.add(AdvancementData.readFromBuffer(buf));
@@ -72,7 +72,7 @@ public class AdvancementToClient extends SplitPacket
     @Override
     public List<AdvancementToClient> splitPacket() {
         List<AdvancementToClient> result = new ArrayList<>();
-        for (int i = 0, index = 0; i < advancements.size() / getChunkSize() + 1; i++) {
+        for (int i = 0, index = 0; i == 0 || index < advancements.size(); i++) {
             AdvancementToClient packet = new AdvancementToClient(new ArraySet<>());
             for (int j = 0; j < getChunkSize(); j++) {
                 if (index >= advancements.size()) break;

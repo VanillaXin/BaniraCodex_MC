@@ -33,6 +33,8 @@ public final class NeoForgeBaniraPlayerDataService implements BaniraPlayerDataSe
 
     @Override
     public void flush(@Nonnull UUID playerUuid) {
-        BaniraServerRuntime.playerDataManager().saveToDisk(playerUuid);
+        if (!BaniraServerRuntime.playerDataManager().saveToDisk(playerUuid)) {
+            throw new IllegalStateException("Failed to save player data: " + playerUuid);
+        }
     }
 }

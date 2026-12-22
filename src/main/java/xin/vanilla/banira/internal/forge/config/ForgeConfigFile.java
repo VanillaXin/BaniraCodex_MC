@@ -34,6 +34,7 @@ public final class ForgeConfigFile extends CommentedConfigWrapper<CommentedConfi
     private final Consumer<CommentedConfig> validator;
     private final ConfigWriter writer;
     private byte[] acceptedBytes;
+    private CommentedConfig loadingView;
     private boolean closed;
     private long externalRevision;
 
@@ -74,8 +75,18 @@ public final class ForgeConfigFile extends CommentedConfigWrapper<CommentedConfi
         }
     }
 
-    public boolean belongsTo(ForgeConfigSpec owner) {
-        return owner == spec;
+    synchronized CommentedConfig registeredValues() {
+        CommentedConfig values = copy(config);
+        spec.correct(values);
+        return values;
+    }
+
+    synchronized void finishLoading() {
+        loadingView = null;
+    }
+
+    private CommentedConfig readView() {
+        return loadingView == null ? config : loadingView;
     }
 
     @Override
@@ -162,6 +173,9 @@ public final class ForgeConfigFile extends CommentedConfigWrapper<CommentedConfi
         config.clearComments();
         config.putAll(candidate);
         config.putAllComments(candidate);
+        // Forge 会在 Loading 事件之前校验整张表并移除未注册的键。
+        // 已验证的原文档保留额外项和注释，原生校验只读取独立副本。
+        if (acceptedBytes == null || loadingView != null) loadingView = registeredValues();
         acceptedBytes = bytes;
         spec.afterReload();
     }
@@ -325,58 +339,58 @@ public final class ForgeConfigFile extends CommentedConfigWrapper<CommentedConfi
 
     @Override
     public synchronized Map<String, UnmodifiableCommentedConfig.CommentNode> getComments() {
-        return copy(config).getComments();
+        return copy(readView()).getComments();
     }
 
     @Override
     @SuppressWarnings("unchecked")
     public synchronized <T> T getRaw(List<String> path) {
-        return (T) copyValue(config.getRaw(path));
+        return (T) copyValue(readView().getRaw(path));
     }
 
     @Override
     public synchronized boolean contains(List<String> path) {
-        return config.contains(path);
+        return readView().contains(path);
     }
 
     @Override
     public synchronized boolean isNull(List<String> path) {
-        return config.isNull(path);
+        return readView().isNull(path);
     }
 
     @Override
     public synchronized int size() {
-        return config.size();
+        return readView().size();
     }
 
     @Override
     public synchronized boolean isEmpty() {
-        return config.isEmpty();
+        return readView().isEmpty();
     }
 
     @Override
     public synchronized String getComment(List<String> path) {
-        return config.getComment(path);
+        return readView().getComment(path);
     }
 
     @Override
     public synchronized boolean containsComment(List<String> path) {
-        return config.containsComment(path);
+        return readView().containsComment(path);
     }
 
     @Override
     public synchronized Map<String, Object> valueMap() {
-        return copy(config).valueMap();
+        return copy(readView()).valueMap();
     }
 
     @Override
     public synchronized Map<String, String> commentMap() {
-        return new LinkedHashMap<>(config.commentMap());
+        return new LinkedHashMap<>(readView().commentMap());
     }
 
     @Override
     public synchronized Set<? extends CommentedConfig.Entry> entrySet() {
-        return copy(config).entrySet();
+        return copy(readView()).entrySet();
     }
 
     @Override
@@ -387,7 +401,7 @@ public final class ForgeConfigFile extends CommentedConfigWrapper<CommentedConfi
     @Override
     public synchronized <R> R bulkCommentedRead(java.util.function.Function<? super UnmodifiableCommentedConfig, R> action) {
         requireLoaded();
-        return action.apply(copy(config).unmodifiable());
+        return action.apply(copy(readView()).unmodifiable());
     }
 
     @Override

@@ -37,10 +37,6 @@ final class ForgeConfigValueStore implements ConfigValueStore {
         this.holder = holder;
     }
 
-    boolean owns(ForgeConfigFile file) {
-        return managedFile == file;
-    }
-
     void detach(ForgeConfigFile file) {
         if (managedFile == file) {
             managedFile = null;

@@ -58,7 +58,8 @@ public final class ForgeConfigSmoke {
         if (!(mod.getConfigData() instanceof ForgeConfigFile))
             throw new IllegalStateException("Transactional config handler not active");
         ForgeConfigFile file = (ForgeConfigFile) mod.getConfigData();
-        if (!mod.getSpec().isCorrect(file)) throw new IllegalStateException("Config spec bridge not active");
+        if (!mod.getSpec().isCorrect(file.registeredValues()))
+            throw new IllegalStateException("Invalid registered config values");
         ConfigHolder holder = ForgeConfigAdapter.getHolder(client ? ClientConfig.class : CommonConfig.class);
         if (retainedRead == null) {
             if (client) {

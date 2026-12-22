@@ -156,21 +156,6 @@ public final class ForgeConfigAdapter {
         }
     }
 
-    public static void releaseReplacedFile(ForgeConfigSpec spec, com.electronwill.nightconfig.core.Config previous,
-                                           com.electronwill.nightconfig.core.CommentedConfig next) {
-        if (previous == next || !(previous instanceof ForgeConfigFile file) || !file.belongsTo(spec)) return;
-        for (Map.Entry<ModConfig, ForgeConfigValueStore> entry : BACKEND_BY_CONFIG.entrySet()) {
-            ModConfig owner = entry.getKey();
-            if (owner.getSpec() == spec) {
-                // The replacement reader may already own the registration and its new delivery gate.
-                if (entry.getValue().owns(file)) releaseFile(owner, file);
-                else file.close();
-                return;
-            }
-        }
-        file.close();
-    }
-
     @SuppressWarnings("removal")
     private static void registerConfigEventListeners() {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
@@ -182,6 +167,9 @@ public final class ForgeConfigAdapter {
     }
 
     private static void onConfigLoading(ModConfigEvent.Loading event) {
+        if (event.getConfig().getConfigData() instanceof ForgeConfigFile) {
+            ((ForgeConfigFile) event.getConfig().getConfigData()).finishLoading();
+        }
         ConfigHolder holder = HOLDER_BY_CONFIG.get(event.getConfig());
         if (holder != null) holder.acceptInitialExternalLoad();
     }

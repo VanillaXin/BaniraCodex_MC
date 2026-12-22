@@ -20,6 +20,7 @@ import java.util.function.Function;
  */
 final class ForgeManagedModConfig extends ModConfig {
     private final ConfigFileTypeHandler handler;
+    private ForgeConfigFile unloading;
 
     ForgeManagedModConfig(Type type, ForgeConfigSpec spec, ModContainer container, String fileName) {
         super(type, spec, container, fileName);
@@ -30,6 +31,7 @@ final class ForgeManagedModConfig extends ModConfig {
                     Path path = basePath.resolve(config.getFileName());
                     CommentedFileConfig bootstrap = bootstrap(path,
                             FMLPaths.GAMEDIR.get().resolve(FMLConfig.defaultConfigPath()).resolve(config.getFileName()));
+                    releaseCurrentFile();
                     CommentedFileConfig file = ForgeConfigAdapter.wrapFile(config, bootstrap);
                     ClassLoader loader = Thread.currentThread().getContextClassLoader();
                     try {
@@ -59,8 +61,10 @@ final class ForgeManagedModConfig extends ModConfig {
             @Override
             public void unload(Path basePath, ModConfig config) {
                 // Forge 47 still dispatches Unloading and saves after this callback.
-                if (config.getConfigData() instanceof ForgeConfigFile file)
+                if (config.getConfigData() instanceof ForgeConfigFile file) {
                     ForgeConfigAdapter.unwatch(config, file.getNioPath());
+                    unloading = file;
+                }
             }
         };
     }
@@ -90,11 +94,28 @@ final class ForgeManagedModConfig extends ModConfig {
         return handler;
     }
 
+    private void releaseCurrentFile() {
+        if (getConfigData() instanceof ForgeConfigFile file && file.isOpen()) {
+            unloading = null;
+            ForgeConfigAdapter.releaseFile(this, file);
+        }
+    }
+
+    @Override
+    public void acceptSyncedConfig(byte[] bytes) {
+        releaseCurrentFile();
+        super.acceptSyncedConfig(bytes);
+    }
+
     @Override
     public void save() {
-        // Malformed external edits must not abort the native loading/unloading lifecycle.
-        // Explicit holder saves use the strict transactional file directly and still report errors.
-        if (getConfigData() instanceof ForgeConfigFile file) file.saveOnUnload();
-        else if (getConfigData() instanceof CommentedFileConfig) super.save();
+        if (getConfigData() instanceof ForgeConfigFile file) {
+            // Forge 在卸载回调之后还会发事件并保存，最后一次保存结束后才能关闭。
+            try {
+                file.saveOnUnload();
+            } finally {
+                if (unloading == file) releaseCurrentFile();
+            }
+        } else if (getConfigData() instanceof CommentedFileConfig) super.save();
     }
 }

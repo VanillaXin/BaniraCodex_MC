@@ -33,6 +33,8 @@ public final class ForgeBaniraPlayerDataService implements BaniraPlayerDataServi
 
     @Override
     public void flush(@Nonnull UUID playerUuid) {
-        BaniraCodex.playerDataManager.saveToDisk(playerUuid);
+        if (!BaniraCodex.playerDataManager.saveToDisk(playerUuid)) {
+            throw new IllegalStateException("Failed to save player data: " + playerUuid);
+        }
     }
 }

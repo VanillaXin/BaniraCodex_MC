@@ -132,6 +132,9 @@ public final class ForgeConfigAdapter {
     }
 
     private static void onConfigLoading(ModConfig.Loading event) {
+        if (event.getConfig().getConfigData() instanceof ForgeConfigFile) {
+            ((ForgeConfigFile) event.getConfig().getConfigData()).finishLoading();
+        }
         ConfigHolder holder = HOLDER_BY_CONFIG.get(event.getConfig());
         if (holder != null) holder.acceptInitialExternalLoad();
     }

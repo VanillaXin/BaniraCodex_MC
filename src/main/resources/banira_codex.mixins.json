@@ -7,7 +7,6 @@
   "refmap": "banira_codex.refmap.json",
   "mixins": [
     "injections.ForgeConfigFileMixin",
-    "injections.ForgeConfigSpecMixin",
     "injections.ForgeConfigWatchMixin",
     "injections.ForgeConfigWatcherMixin",
     "injections.ForgeConfigUnloadMixin",

@@ -33,6 +33,7 @@ public final class ForgeConfigFile extends CommentedConfigWrapper<CommentedConfi
     private final Consumer<CommentedConfig> validator;
     private final ConfigWriter writer;
     private byte[] acceptedBytes;
+    private CommentedConfig loadingView;
     private boolean closed;
     private long externalRevision;
 
@@ -75,6 +76,16 @@ public final class ForgeConfigFile extends CommentedConfigWrapper<CommentedConfi
 
     public boolean belongsTo(ForgeConfigSpec owner) {
         return owner == spec;
+    }
+
+    synchronized CommentedConfig registeredValues() {
+        CommentedConfig values = copy(config);
+        spec.correct(values);
+        return values;
+    }
+
+    synchronized void finishLoading() {
+        loadingView = null;
     }
 
     @Override
@@ -161,6 +172,9 @@ public final class ForgeConfigFile extends CommentedConfigWrapper<CommentedConfi
         config.clearComments();
         config.putAll(candidate);
         config.putAllComments(candidate);
+        // Forge 会在 Loading 事件之前校验整张表并移除未注册的键。
+        // 已验证的原文档保留额外项和注释，原生校验只读取独立副本。
+        if (acceptedBytes == null || loadingView != null) loadingView = registeredValues();
         acceptedBytes = bytes;
         spec.afterReload();
     }
@@ -355,7 +369,7 @@ public final class ForgeConfigFile extends CommentedConfigWrapper<CommentedConfi
 
     @Override
     public synchronized String getComment(List<String> path) {
-        return config.getComment(path);
+        return (loadingView == null ? config : loadingView).getComment(path);
     }
 
     @Override
@@ -365,7 +379,7 @@ public final class ForgeConfigFile extends CommentedConfigWrapper<CommentedConfi
 
     @Override
     public synchronized Map<String, Object> valueMap() {
-        return copy(config).valueMap();
+        return copy(loadingView == null ? config : loadingView).valueMap();
     }
 
     @Override

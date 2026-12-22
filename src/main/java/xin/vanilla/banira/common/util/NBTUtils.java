@@ -4,9 +4,11 @@ import net.minecraft.nbt.*;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.io.File;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.zip.GZIPInputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -21,44 +23,50 @@ public final class NBTUtils {
 
     // region compressed
 
-    public static CompoundTag readCompressed(InputStream stream) {
-        try {
-            return NbtIo.readCompressed(stream);
-        } catch (Exception e) {
-            LOGGER.error("Failed to read compressed stream", e);
-            return new CompoundTag();
+    public static CompoundTag readCompressed(InputStream stream) throws IOException {
+        try (DataInputStream input = new DataInputStream(new BufferedInputStream(new GZIPInputStream(stream)))) {
+            CompoundTag root = NbtIo.read(input);
+            // 读完根节点后还要检查 gzip 尾部，避免截断或校验失败的文件被接受。
+            if (input.read() != -1) throw new IOException("Trailing data after NBT root");
+            return root;
+        } catch (RuntimeException e) {
+            throw new IOException("Invalid compressed NBT", e);
         }
     }
 
-    public static CompoundTag readCompressed(File file) {
-        try {
-            return NbtIo.readCompressed(file);
-        } catch (Exception e) {
-            LOGGER.error("Failed to read compressed file: {}", file.getAbsolutePath(), e);
-            return new CompoundTag();
+    public static CompoundTag readCompressed(File file) throws IOException {
+        try (InputStream stream = Files.newInputStream(file.toPath())) {
+            return readCompressed(stream);
         }
     }
 
     public static boolean writeCompressed(CompoundTag tag, File file) {
-        boolean result = false;
+        Path target = file.toPath().toAbsolutePath();
         try {
-            NbtIo.writeCompressed(tag, file);
-            result = true;
-        } catch (Exception e) {
-            LOGGER.error("Failed to write compressed file: {}", file.getAbsolutePath(), e);
+            Path temp = Files.createTempFile(target.getParent(), ".nbt-", ".tmp");
+            try {
+                try (OutputStream stream = Files.newOutputStream(temp)) {
+                    if (!writeCompressed(tag, stream)) return false;
+                }
+                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                return true;
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } catch (IOException e) {
+            LOGGER.error("Failed to write compressed file: {}", target, e);
+            return false;
         }
-        return result;
     }
 
     public static boolean writeCompressed(CompoundTag tag, OutputStream stream) {
-        boolean result = false;
         try {
             NbtIo.writeCompressed(tag, stream);
-            result = true;
-        } catch (Exception e) {
+            return true;
+        } catch (IOException | RuntimeException e) {
             LOGGER.error("Failed to write compressed stream", e);
+            return false;
         }
-        return result;
     }
 
     // endregion compressed

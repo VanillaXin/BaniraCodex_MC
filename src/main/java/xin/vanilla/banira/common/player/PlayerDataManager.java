@@ -8,6 +8,8 @@ import xin.vanilla.banira.common.util.NBTUtils;
 import javax.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.LinkOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -124,9 +126,9 @@ public final class PlayerDataManager {
         CompoundTag persistedRoot;
         volatile boolean dirty = false;
 
-        CachedPlayerData(CompoundTag root, boolean migratedFromLegacy) {
+        CachedPlayerData(CompoundTag root, boolean persisted, boolean migratedFromLegacy) {
             this.root = root;
-            this.persistedRoot = migratedFromLegacy ? null : root.copy();
+            this.persistedRoot = persisted ? root.copy() : null;
             this.dirty = migratedFromLegacy;
         }
     }
@@ -155,9 +157,10 @@ public final class PlayerDataManager {
      * @return 缓存中节点的引用
      */
     public CompoundTag getOrCreate(UUID playerUuid, String modId) {
-        CachedPlayerData cached = loadRootIfAbsent(playerUuid);
+        CachedPlayerData cached = loadRoot(playerUuid, false);
         synchronized (cached) {
-            CompoundTag node = cached.root.contains(modId, 10) ? cached.root.getCompound(modId) : new CompoundTag();
+            CompoundTag node = nodeOf(cached.root, modId);
+            if (node == null) node = new CompoundTag();
             cached.root.put(modId, node);
             cached.dirty = true;
             return node;
@@ -177,10 +180,11 @@ public final class PlayerDataManager {
      * tag 为 null 时会移除该节点，但不从 cache 中移除整玩家数据
      */
     public void put(UUID playerUuid, String modId, CompoundTag tag) {
-        CachedPlayerData cached = loadRootIfAbsent(playerUuid);
+        CachedPlayerData cached = loadRoot(playerUuid, false);
         synchronized (cached) {
+            CompoundTag existing = nodeOf(cached.root, modId);
             if (tag == null) {
-                if (cached.root.contains(modId, 10)) {
+                if (existing != null) {
                     cached.root.remove(modId);
                     cached.dirty = true;
                 }
@@ -202,17 +206,24 @@ public final class PlayerDataManager {
      * 从磁盘读取某玩家的 root 并返回该 mod 的节点
      */
     public CompoundTag loadFromDisk(UUID playerUuid, String modId) {
-        CachedPlayerData cached = loadRootFromDisk(playerUuid);
+        CachedPlayerData cached = loadRoot(playerUuid, true);
         synchronized (cached) {
-            if (cached.root.contains(modId, 10)) {
-                return cached.root.getCompound(modId);
-            } else {
-                CompoundTag node = new CompoundTag();
+            CompoundTag node = nodeOf(cached.root, modId);
+            if (node == null) {
+                node = new CompoundTag();
                 cached.root.put(modId, node);
                 cached.dirty = true;
-                return node;
             }
+            return node;
         }
+    }
+
+    private static @Nullable CompoundTag nodeOf(CompoundTag root, String modId) {
+        if (!root.contains(modId)) return null;
+        if (!(root.get(modId) instanceof CompoundTag)) {
+            throw new UncheckedIOException(new IOException("Invalid player data node: " + modId));
+        }
+        return (CompoundTag) root.get(modId);
     }
 
     /**
@@ -229,7 +240,7 @@ public final class PlayerDataManager {
         CachedPlayerData cached = playerCache.get(playerUuid);
         if (cached == null) return;
         synchronized (cached) {
-            if (cached.root.contains(modId, 10)) {
+            if (nodeOf(cached.root, modId) != null) {
                 cached.root.remove(modId);
                 cached.dirty = true;
             }
@@ -237,12 +248,12 @@ public final class PlayerDataManager {
     }
 
     /**
-     * 尝试保指定玩家的 dirty 缓存项
+     * 保存指定玩家的变更，失败时保留待写数据。
      */
-    public void saveToDisk(UUID playerUuid) {
+    public boolean saveToDisk(UUID playerUuid) {
         CachedPlayerData cached = playerCache.get(playerUuid);
         if (cached == null) {
-            return;
+            return true;
         }
         File file = getPlayerDataFile(playerUuid);
         Path filePath = file.toPath();
@@ -251,21 +262,23 @@ public final class PlayerDataManager {
         try {
             CompoundTag snapshot;
             synchronized (cached) {
-                if (!cached.dirty) return;
+                if (!cached.dirty) return true;
                 if (cached.persistedRoot != null && cached.root.equals(cached.persistedRoot)) {
                     cached.dirty = false;
-                    return;
+                    return true;
                 }
                 // 只在短锁内复制；压缩和文件替换不阻塞内存数据读写。
                 snapshot = cached.root.copy();
             }
-            atomicWrite(snapshot, file);
+            atomicWrite(snapshot, file, cached.persistedRoot);
             synchronized (cached) {
                 cached.persistedRoot = snapshot;
                 cached.dirty = !cached.root.equals(snapshot);
             }
+            return true;
         } catch (IOException e) {
-            LOGGER.error("PlayerDataManager[{}] failed to write {} : {}", suffix, file.getAbsolutePath(), e.getMessage());
+            LOGGER.error("PlayerDataManager[{}] failed to write {}", suffix, file, e);
+            return false;
         } finally {
             lock.unlock();
         }
@@ -280,72 +293,46 @@ public final class PlayerDataManager {
         }
     }
 
-    private CachedPlayerData loadRootIfAbsent(UUID playerUuid) {
-        CachedPlayerData existing = playerCache.get(playerUuid);
-        if (existing != null) return existing;
+    private CachedPlayerData loadRoot(UUID uuid, boolean reload) {
+        CachedPlayerData cached = playerCache.get(uuid);
+        if (!reload && cached != null) return cached;
 
-        File file = getPlayerDataFile(playerUuid);
-        Path filePath = file.toPath();
-        ReentrantLock lock = fileLocks.computeIfAbsent(filePath, p -> new ReentrantLock());
+        File file = getPlayerDataFile(uuid);
+        ReentrantLock lock = fileLocks.computeIfAbsent(file.toPath(), p -> new ReentrantLock());
         lock.lock();
         try {
-            // double-check
-            existing = playerCache.get(playerUuid);
-            if (existing != null) return existing;
+            cached = playerCache.get(uuid);
+            if (!reload && cached != null) return cached;
 
-            CompoundTag root;
-            boolean migratedFromLegacy = false;
-            if (file.exists()) {
-                try {
-                    root = NBTUtils.readCompressed(file);
-                } catch (Exception e) {
-                    LOGGER.warn("PlayerDataManager[{}] failed to read {}, using empty root. Error: {}",
-                            suffix, file.getAbsolutePath(), e.getMessage());
-                    root = new CompoundTag();
-                }
+            if (!missing(file)) {
+                cached = new CachedPlayerData(NBTUtils.readCompressed(file), true, false);
             } else {
-                RootLoadFromLegacy legacy = tryLoadRootFromLegacy(playerUuid);
-                root = legacy.root;
-                migratedFromLegacy = legacy.fromLegacy;
+                if (cached != null && cached.persistedRoot != null) {
+                    throw new IOException("Player data disappeared: " + file);
+                }
+                File legacy = getLegacyPlayerDataFile(uuid);
+                boolean migrate = legacy != null && !missing(legacy);
+                cached = new CachedPlayerData(migrate ? NBTUtils.readCompressed(legacy) : new CompoundTag(), false, migrate);
             }
-            CachedPlayerData cached = new CachedPlayerData(root, migratedFromLegacy);
-            playerCache.put(playerUuid, cached);
+            playerCache.put(uuid, cached);
             return cached;
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to load player data " + file, e);
         } finally {
             lock.unlock();
         }
     }
 
-    /**
-     * 强制从磁盘读取玩家数据
-     */
-    private CachedPlayerData loadRootFromDisk(UUID playerUuid) {
-        File file = getPlayerDataFile(playerUuid);
-        Path filePath = file.toPath();
-        ReentrantLock lock = fileLocks.computeIfAbsent(filePath, p -> new ReentrantLock());
-        lock.lock();
-        try {
-            CompoundTag root;
-            boolean migratedFromLegacy = false;
-            if (file.exists()) {
-                try {
-                    root = NBTUtils.readCompressed(file);
-                } catch (Exception e) {
-                    LOGGER.warn("PlayerDataManager[{}] failed to read {}, using empty root. Error: {}",
-                            suffix, file.getAbsolutePath(), e.getMessage());
-                    root = new CompoundTag();
-                }
-            } else {
-                RootLoadFromLegacy legacy = tryLoadRootFromLegacy(playerUuid);
-                root = legacy.root;
-                migratedFromLegacy = legacy.fromLegacy;
-            }
-            CachedPlayerData cached = new CachedPlayerData(root, migratedFromLegacy);
-            playerCache.put(playerUuid, cached);
-            return cached;
-        } finally {
-            lock.unlock();
+    // 只有确认主文件不存在且没有中断写入的痕迹时，才允许新建或从旧位置迁移。
+    private static boolean missing(File file) throws IOException {
+        Path path = file.toPath();
+        if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false;
+        if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
+                || !Files.notExists(path.resolveSibling(file.getName() + ".bak"), LinkOption.NOFOLLOW_LINKS)
+                || !Files.notExists(path.resolveSibling(file.getName() + ".tmp"), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Player data needs recovery: " + file);
         }
+        return true;
     }
 
     private File getPlayerDataFile(UUID uuid) {
@@ -364,25 +351,6 @@ public final class PlayerDataManager {
         return legacyMigrationSubdir != null ? legacyMigrationSubdir : suffix;
     }
 
-    private record RootLoadFromLegacy(CompoundTag root, boolean fromLegacy) {
-    }
-
-    private RootLoadFromLegacy tryLoadRootFromLegacy(UUID uuid) {
-        File legacyFile = getLegacyPlayerDataFile(uuid);
-        if (legacyFile != null && legacyFile.exists()) {
-            try {
-                CompoundTag root = NBTUtils.readCompressed(legacyFile);
-                LOGGER.info("PlayerDataManager[{}] loaded player {} from legacy path (will save to new location on next save)",
-                        suffix.isEmpty() ? "(root)" : suffix, uuid);
-                return new RootLoadFromLegacy(root, true);
-            } catch (Exception e) {
-                LOGGER.warn("PlayerDataManager[{}] failed to read legacy {}: {}",
-                        suffix.isEmpty() ? "(root)" : suffix, legacyFile.getAbsolutePath(), e.getMessage());
-            }
-        }
-        return new RootLoadFromLegacy(new CompoundTag(), false);
-    }
-
     private @Nullable File getLegacyPlayerDataFile(UUID uuid) {
         if (legacyPlayerDataBaseSupplier == null) {
             return null;
@@ -396,46 +364,31 @@ public final class PlayerDataManager {
         return legacyDir.resolve(uuid + ".nbt").toFile();
     }
 
-    private void atomicWrite(CompoundTag root, File target) throws IOException {
-        File dir = target.getParentFile();
-        File tmpFile = new File(dir, target.getName() + ".tmp");
-        File bakFile = new File(dir, target.getName() + ".bak");
-
-        boolean written = NBTUtils.writeCompressed(root, tmpFile);
-        if (!written) throw new IOException("Failed to write temp file: " + tmpFile.getAbsolutePath());
-
-        try {
-            if (target.exists()) {
-                try {
-                    Files.move(target.toPath(), bakFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                } catch (IOException ex) {
-                    Files.move(target.toPath(), bakFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                }
-            }
-        } catch (Exception e) {
-            LOGGER.warn("PlayerDataManager[{}] failed to move original to bak: {} -> {}. Error: {}",
-                    suffix, target.getAbsolutePath(), bakFile.getAbsolutePath(), e.getMessage());
+    private void atomicWrite(CompoundTag root, File file, @Nullable CompoundTag previous) throws IOException {
+        boolean absent = missing(file);
+        if (absent != (previous == null) || (!absent && !NBTUtils.readCompressed(file).equals(previous))) {
+            throw new IOException("Player data changed on disk: " + file);
         }
-
+        Path target = file.toPath();
+        Path backup = target.resolveSibling(file.getName() + ".bak");
+        Path copy = null;
         try {
-            try {
-                Files.move(tmpFile.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException ex) {
-                Files.move(tmpFile.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            if (!absent) {
+                copy = Files.createTempFile(target.getParent(), file.getName(), ".bak.tmp");
+                Files.copy(target, copy, StandardCopyOption.REPLACE_EXISTING);
             }
-        } catch (Exception e) {
-            LOGGER.error("PlayerDataManager[{}] failed to move tmp to target: {} -> {}. Error: {}",
-                    suffix, tmpFile.getAbsolutePath(), target.getAbsolutePath(), e.getMessage());
-            if (bakFile.exists()) {
+            if (!NBTUtils.writeCompressed(root, file)) throw new IOException("Failed to save " + file);
+            // 主文件已成功替换后才轮换备份。轮换失败时保留两份可恢复的副本。
+            if (copy != null) {
                 try {
-                    Files.move(bakFile.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    LOGGER.warn("PlayerDataManager[{}] rollback: restored bak to target {}", suffix, target.getAbsolutePath());
-                } catch (Exception rex) {
-                    LOGGER.error("PlayerDataManager[{}] rollback failed for target: {} (bak: {})", suffix, target.getAbsolutePath(), bakFile.getAbsolutePath());
+                    Files.move(copy, backup, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException e) {
+                    LOGGER.error("Could not rotate backup {}, previous data retained at {}", backup, copy, e);
                 }
+                copy = null;
             }
-            if (tmpFile.exists()) tmpFile.delete();
-            throw e;
+        } finally {
+            if (copy != null) Files.deleteIfExists(copy);
         }
     }
 
